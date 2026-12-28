@@ -41,37 +41,19 @@ const auth = app ? getAuth(app) : null;
 const db = app ? getFirestore(app) : null;
 const appId = 'scam-stopper-os'; // Global app identifier
 
-// --- GEMINI API HELPER (Wired for Vite .env) ---
-const callGeminiAPI = async (prompt, systemInstruction = "You are a helpful assistant.", isJson = false) => {
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) throw new Error("VITE_GEMINI_API_KEY is not configured");
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
-  
-  const payload = {
-    contents: [{ parts: [{ text: prompt }] }],
-    systemInstruction: { parts: [{ text: systemInstruction }] },
-  };
-
-  if (isJson) {
-    payload.generationConfig = { responseMimeType: "application/json" };
+// --- GEMINI API HELPER (API key stays server-side) ---
+const callGeminiAPI = async (text, mode) => {
+  const response = await fetch('/api/gemini', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, mode }),
+  });
+  if (!response.ok) {
+    const { error } = await response.json().catch(() => ({}));
+    throw new Error(error || `Gemini request failed (${response.status})`);
   }
-
-  let retries = 5;
-  let delay = 1000;
-  while (retries > 0) {
-    try {
-      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      if (!response.ok) throw new Error(`API Error: ${response.status}`);
-      const result = await response.json();
-      return result.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    } catch (err) {
-      retries--;
-      if (retries === 0) throw err;
-      await new Promise(res => setTimeout(res, delay));
-      delay *= 2;
-    }
-  }
+  const result = await response.json();
+  return result.text;
 };
 
 // --- CORE INTEL (For Seeding the Live DB) ---
@@ -496,10 +478,7 @@ function ReportForm({ onSubmit }) {
     setIsAnalyzing(true);
     setExtractError(null);
     try {
-      const systemInstruction = `Extract intelligence from the user's raw input. Map it to this JSON schema:
-      {"alias": "Scammer's name", "cashtag": "Payment handle", "platform": "App used", "tactic": "Withdrawal Denial / Blackout, Tip Extortion, Verification Deposit, Recovery Fraud", "details": "Concise summary"}`;
-      
-      const responseText = await callGeminiAPI(`Raw input: ${rawLogs}`, systemInstruction, true);
+      const responseText = await callGeminiAPI(rawLogs, 'extract-threat');
       const extracted = JSON.parse(responseText);
       setFormData({
         alias: extracted.alias || '',
@@ -611,8 +590,7 @@ function SecurityHub() {
     if (!draftContext.trim()) return;
     setIsDrafting(true);
     try {
-      const systemInstruction = `You are a consumer protection advocate. Generate a formal, professional complaint draft suitable for submission to the FTC or FBI IC3. Keep it highly structured.`;
-      const responseText = await callGeminiAPI(`Incident context: ${draftContext}`, systemInstruction);
+      const responseText = await callGeminiAPI(draftContext, 'complaint-draft');
       setFtcDraft(responseText);
     } catch (error) {
       console.error(error);
