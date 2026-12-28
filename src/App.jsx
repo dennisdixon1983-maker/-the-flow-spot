@@ -26,24 +26,25 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore, collection, query, onSnapshot, addDoc, serverTimestamp, writeBatch, doc } from 'firebase/firestore';
 
-// ⚠️ STEP 4: PASTE YOUR FIREBASE CONFIG OBJECT HERE ⚠️
 const firebaseConfig = {
-  // apiKey: "AIzaSyDOCAbC123dEf456GhI789jKl01-MnO",
-  // authDomain: "scam-stopper-os.firebaseapp.com",
-  // projectId: "scam-stopper-os",
-  // storageBucket: "scam-stopper-os.appspot.com",
-  // messagingSenderId: "1234567890",
-  // appId: "1:1234567890:web:abcdef123456"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
+const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId);
+const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
+const auth = app ? getAuth(app) : null;
+const db = app ? getFirestore(app) : null;
 const appId = 'scam-stopper-os'; // Global app identifier
 
 // --- GEMINI API HELPER (Wired for Vite .env) ---
 const callGeminiAPI = async (prompt, systemInstruction = "You are a helpful assistant.", isJson = false) => {
   const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+  if (!apiKey) throw new Error("VITE_GEMINI_API_KEY is not configured");
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
   
@@ -93,6 +94,7 @@ export default function ScamStopperApp() {
 
   useEffect(() => {
     // Standard Anonymous Auth for real-world deployment
+    if (!auth) return undefined;
     const initAuth = async () => {
       try {
         await signInAnonymously(auth);
@@ -106,7 +108,7 @@ export default function ScamStopperApp() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !db) return;
     const scammersRef = collection(db, 'artifacts', appId, 'public', 'data', 'scammers');
     const q = query(scammersRef);
     
@@ -124,7 +126,7 @@ export default function ScamStopperApp() {
   }, [user]);
 
   const handleLogThreat = async (newRecord) => {
-    if (!user) return;
+    if (!user || !db) return;
     const scammersRef = collection(db, 'artifacts', appId, 'public', 'data', 'scammers');
     await addDoc(scammersRef, {
       ...newRecord,
@@ -173,7 +175,12 @@ export default function ScamStopperApp() {
       )}
 
       <main className="max-w-6xl mx-auto px-4 py-8">
-        {!user ? (
+        {!isFirebaseConfigured ? (
+          <div className="max-w-2xl mx-auto rounded-lg border border-amber-700 bg-amber-950/40 p-6 text-amber-200">
+            <h2 className="text-lg font-bold text-white mb-2">Production configuration required</h2>
+            <p>Set the VITE_FIREBASE_* environment variables before deploying. The app is otherwise ready to build and run.</p>
+          </div>
+        ) : !user ? (
           <div className="flex flex-col items-center justify-center h-64 text-slate-500">
             <Loader2 className="w-8 h-8 animate-spin mb-4 text-blue-500" />
             <p>Establishing encrypted connection to threat network...</p>
@@ -196,9 +203,7 @@ export default function ScamStopperApp() {
 // ==========================================
 function BurnNoticeModal({ data, onClose }) {
   const [copied, setCopied] = useState(false);
-
-  // ⚠️ UPDATE THIS LINE WITH YOUR REAL URL LATER ⚠️
-  const deployUrl = "[YOUR_VERCEL_URL_HERE]"; 
+  const deployUrl = typeof window !== 'undefined' ? window.location.origin : '';
 
   const viralText = `🚨 SCAMMER ALERT / BURN NOTICE 🚨
 
@@ -365,7 +370,7 @@ function ThreatDatabase({ data, user, onShare }) {
   }, [data, filter]);
 
   const handleSeedDatabase = async () => {
-    if (!user) return;
+    if (!user || !db) return;
     setIsSeeding(true);
     try {
       const batch = writeBatch(db);
@@ -503,7 +508,7 @@ function ReportForm({ onSubmit }) {
         tactic: extracted.tactic || '',
         details: extracted.details || ''
       });
-    } catch (error) {
+    } catch {
       setExtractError("Analysis failed. Please fill manually.");
     } finally { setIsAnalyzing(false); }
   };
